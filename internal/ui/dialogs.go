@@ -153,7 +153,7 @@ func showCarryOverDialog(win fyne.Window, tasks []*model.Task, onCarryOver func(
 }
 
 func showObsidianSetupDialog(win fyne.Window, store *storage.Storage, onDone func()) {
-	vaults, _ := obsidian.ListVaults()
+	vaults, _ := obsidian.ListVaults(obsidian.ConfigPath())
 	sort.Slice(vaults, func(i, j int) bool {
 		return vaults[i].Path < vaults[j].Path
 	})
