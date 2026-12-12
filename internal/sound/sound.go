@@ -37,8 +37,7 @@ func playOgaOnce(files []string) {
 		if cmd.Run() == nil {
 			return
 		}
-		// If paplay was killed by StopAlarm, don't fall through to aplay.
-		// aplay can't decode .oga and would output the raw bytes as noise.
+		// Nach StopAlarm nicht auf aplay zurückfallen: es spielt .oga als Rauschen [vault:D001]
 		mu.Lock()
 		stopped := alarmStop == nil
 		mu.Unlock()
