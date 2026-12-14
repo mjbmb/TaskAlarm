@@ -1,1 +1,4 @@
+# Projekt-Vault dieses Repos als obmanager-Vault-ID <Typ>/<Vault-Name> (Pfad: obmanager refs path).
+# Das obmanager-add-on von gitmanager pflegt dort Dateien/<pfad>.md aus den "Refs:"-Trailern der Commits.
+# Zeilen mit # sind Kommentare; "kein" statt der ID: Repo bewusst ohne Projekt-Vault.
 Dev/TaskAlarm_20261212
