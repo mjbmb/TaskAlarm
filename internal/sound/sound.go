@@ -1,73 +1,22 @@
 package sound
 
 import (
-	"os"
-	"os/exec"
 	"sync"
 )
 
-var mu sync.Mutex
+var (
+	mu sync.Mutex
+	// alarmStop cancels a running alarm loop when closed.
+	alarmStop chan struct{}
 
-// alarmStop cancels a running alarm loop when closed.
-var alarmStop chan struct{}
-var alarmCmd *exec.Cmd
-
-var reminderSounds = []string{
-	"/usr/share/sounds/freedesktop/stereo/message-new-instant.oga",
-	"/usr/share/sounds/freedesktop/stereo/message.oga",
-	"/usr/share/sounds/freedesktop/stereo/bell.oga",
-	"/usr/share/sounds/freedesktop/stereo/complete.oga",
-}
-
-var alarmSounds = []string{
-	"/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga",
-	"/usr/share/sounds/freedesktop/stereo/dialog-warning.oga",
-	"/usr/share/sounds/freedesktop/stereo/dialog-error.oga",
-}
-
-func playOgaOnce(files []string) {
-	for _, f := range files {
-		if _, err := os.Stat(f); err != nil {
-			continue
-		}
-		cmd := exec.Command("paplay", f)
-		mu.Lock()
-		alarmCmd = cmd
-		mu.Unlock()
-		if cmd.Run() == nil {
-			return
-		}
-		// Nach StopAlarm nicht auf aplay zurückfallen: es spielt .oga als Rauschen [vault:D001]
-		mu.Lock()
-		stopped := alarmStop == nil
-		mu.Unlock()
-		if stopped {
-			return
-		}
-		cmd2 := exec.Command("aplay", f)
-		mu.Lock()
-		alarmCmd = cmd2
-		mu.Unlock()
-		if cmd2.Run() == nil {
-			return
-		}
-	}
-	print("\007")
-}
+	// Hookable platform functions for tests.
+	alarmOnceFn = playAlarmOnce
+	alarmStopFn = stopPlatformAlarm
+)
 
 // Reminder plays a gentle notification sound once.
 func Reminder() {
-	go func() {
-		for _, f := range reminderSounds {
-			if _, err := os.Stat(f); err != nil {
-				continue
-			}
-			if exec.Command("paplay", f).Run() == nil {
-				return
-			}
-		}
-		print("\007")
-	}()
+	go playReminder()
 }
 
 // StartAlarm begins a continuous alarm loop until StopAlarm is called.
@@ -80,6 +29,7 @@ func StartAlarm() {
 	}
 	stop := make(chan struct{})
 	alarmStop = stop
+	playFn := alarmOnceFn
 	mu.Unlock()
 
 	go func() {
@@ -88,8 +38,8 @@ func StartAlarm() {
 			case <-stop:
 				return
 			default:
-				playOgaOnce(alarmSounds)
-				// brief pause between repetitions so select can fire
+				playFn(stop)
+				// brief check between repetitions so select can fire
 				select {
 				case <-stop:
 					return
@@ -103,15 +53,14 @@ func StartAlarm() {
 // StopAlarm stops the current alarm loop immediately.
 func StopAlarm() {
 	mu.Lock()
-	defer mu.Unlock()
 	if alarmStop != nil {
 		close(alarmStop)
 		alarmStop = nil
 	}
-	if alarmCmd != nil {
-		_ = alarmCmd.Process.Kill()
-		alarmCmd = nil
-	}
+	stopFn := alarmStopFn
+	mu.Unlock()
+
+	stopFn()
 }
 
 // IsAlarmRunning reports whether the alarm is currently active.
@@ -123,10 +72,40 @@ func IsAlarmRunning() bool {
 
 // Notify sends a desktop notification.
 func Notify(title, body string) {
-	exec.Command("notify-send", "--urgency=normal", "--expire-time=8000", title, body).Run()
+	notifyPlatform(title, body, false)
 }
 
 // NotifyUrgent sends an urgent desktop notification.
 func NotifyUrgent(title, body string) {
-	exec.Command("notify-send", "--urgency=critical", "--expire-time=0", title, body).Run()
+	notifyPlatform(title, body, true)
+}
+
+// windowsToastScript returns a PowerShell script that displays a Windows toast
+// notification reading title and body from TASKALARM_TITLE and TASKALARM_BODY
+// environment variables, with a NotifyIcon balloon fallback.
+func windowsToastScript(urgent bool) string {
+	scenario := ""
+	if urgent {
+		scenario = ` scenario="alarm"`
+	}
+	return `$ErrorActionPreference = 'Stop'
+$title = [System.Security.SecurityElement]::Escape($env:TASKALARM_TITLE)
+$body  = [System.Security.SecurityElement]::Escape($env:TASKALARM_BODY)
+try {
+    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+    $xml = New-Object Windows.Data.Xml.Dom.XmlDocument
+    $xml.LoadXml('<toast` + scenario + `><visual><binding template="ToastText02"><text id="1">' + $title + '</text><text id="2">' + $body + '</text></binding></visual></toast>')
+    $toast = New-Object Windows.UI.Notifications.ToastNotification $xml
+    $appId = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+    [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($appId).Show($toast)
+} catch {
+    Add-Type -AssemblyName System.Windows.Forms
+    $n = New-Object System.Windows.Forms.NotifyIcon
+    $n.Icon = [System.Drawing.SystemIcons]::Information
+    $n.Visible = $true
+    $n.ShowBalloonTip(8000, $env:TASKALARM_TITLE, $env:TASKALARM_BODY, [System.Windows.Forms.ToolTipIcon]::Warning)
+    Start-Sleep -Seconds 8
+    $n.Dispose()
+}`
 }
